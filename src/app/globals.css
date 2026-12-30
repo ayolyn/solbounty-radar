@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background: radial-gradient(circle at top right, rgba(153, 69, 255, 0.14), transparent 40%),
+    radial-gradient(circle at bottom left, rgba(20, 241, 149, 0.1), transparent 40%),
+    #0b0e14;
+}

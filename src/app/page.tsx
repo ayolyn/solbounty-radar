@@ -13,12 +13,14 @@ import {
   Sparkles,
   Copy,
   Check,
+  Bookmark,
+  MessageSquare,
 } from "lucide-react";
 
 interface Opportunity {
   id: string;
   title: string;
-  kind: "bounty" | "grant";
+  kind: "bounty" | "grant" | "github";
   sponsor: string;
   rewardAmount: number;
   token: string;
@@ -26,7 +28,10 @@ interface Opportunity {
   region: string;
   url: string;
   slug: string;
+  comments?: number;
 }
+
+type TrackStatus = "saved" | "drafted" | "submitted";
 
 interface WalletStats {
   address: string;
@@ -72,9 +77,36 @@ function formatDeadline(deadline: string | null): { label: string; urgent: boole
 export default function HomePage() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loadingOpps, setLoadingOpps] = useState(true);
-  const [kindFilter, setKindFilter] = useState<"all" | "bounty" | "grant">("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "bounty" | "grant" | "github" | "tracked">("all");
   const [query, setQuery] = useState("");
   const [minReward, setMinReward] = useState<number>(0);
+  const [tracked, setTracked] = useState<Record<string, TrackStatus>>({});
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("solbounty_tracked_v1");
+      if (saved) setTracked(JSON.parse(saved));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const cycleTrackStatus = (id: string) => {
+    setTracked((prev) => {
+      const current = prev[id];
+      const nextMap = { ...prev };
+      if (!current) nextMap[id] = "saved";
+      else if (current === "saved") nextMap[id] = "drafted";
+      else if (current === "drafted") nextMap[id] = "submitted";
+      else delete nextMap[id];
+      try {
+        localStorage.setItem("solbounty_tracked_v1", JSON.stringify(nextMap));
+      } catch {
+        // ignore storage errors
+      }
+      return nextMap;
+    });
+  };
 
   // Solana Wallet & Proof-of-Work state
   const [walletInput, setWalletInput] = useState("");
@@ -176,7 +208,11 @@ export default function HomePage() {
 
   const filteredOpps = useMemo(() => {
     return opportunities
-      .filter((o) => (kindFilter === "all" ? true : o.kind === kindFilter))
+      .filter((o) => {
+        if (kindFilter === "all") return true;
+        if (kindFilter === "tracked") return Boolean(tracked[o.id]);
+        return o.kind === kindFilter;
+      })
       .filter((o) => o.rewardAmount >= minReward)
       .filter((o) => {
         if (!query.trim()) return true;
@@ -189,7 +225,7 @@ export default function HomePage() {
         );
       })
       .sort((a, b) => b.rewardAmount - a.rewardAmount);
-  }, [opportunities, kindFilter, minReward, query]);
+  }, [opportunities, kindFilter, minReward, query, tracked]);
 
   const totalLivePool = useMemo(
     () => filteredOpps.reduce((sum, o) => sum + (o.rewardAmount || 0), 0),
@@ -283,18 +319,26 @@ export default function HomePage() {
         {/* Left 2 Columns: Live Bounty & Grant Feed */}
         <section className="lg:col-span-2">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="inline-flex rounded-xl border border-slate-800 bg-[#121722] p-1">
-              {(["all", "bounty", "grant"] as const).map((tab) => (
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-800 bg-[#121722] p-1">
+              {(["all", "bounty", "grant", "github", "tracked"] as const).map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setKindFilter(tab)}
-                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize transition ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition ${
                     kindFilter === tab
                       ? "bg-[#9945FF] text-white"
                       : "text-slate-400 hover:text-white"
                   }`}
                 >
-                  {tab === "all" ? "All" : tab === "bounty" ? "Bounties" : "Grants"}
+                  {tab === "all"
+                    ? "All"
+                    : tab === "bounty"
+                      ? "Bounties"
+                      : tab === "grant"
+                        ? "Grants"
+                        : tab === "github"
+                          ? "GitHub"
+                          : `Tracked (${Object.keys(tracked).length})`}
                 </button>
               ))}
             </div>
@@ -352,7 +396,9 @@ export default function HomePage() {
                             className={`rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
                               opp.kind === "bounty"
                                 ? "bg-purple-500/15 text-purple-300"
-                                : "bg-emerald-500/15 text-emerald-300"
+                                : opp.kind === "grant"
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-sky-500/15 text-sky-300"
                             }`}
                           >
                             {opp.kind}
@@ -360,6 +406,12 @@ export default function HomePage() {
                           <span className="text-xs text-slate-400">{opp.sponsor}</span>
                           <span className="text-xs text-slate-600">•</span>
                           <span className="text-xs text-slate-400">{opp.region}</span>
+                          {typeof opp.comments === "number" && (
+                            <span className="inline-flex items-center gap-1 rounded bg-slate-800/80 px-1.5 py-0.5 text-[11px] text-slate-300">
+                              <MessageSquare className="h-3 w-3" />
+                              {opp.comments}
+                            </span>
+                          )}
                         </div>
                         <h2 className="text-base font-semibold text-white group-hover:text-[#14F195]">
                           {opp.title}
@@ -385,6 +437,22 @@ export default function HomePage() {
                             <Clock className="h-3 w-3" />
                             {dl.label}
                           </span>
+                          <button
+                            onClick={() => cycleTrackStatus(opp.id)}
+                            title="Cycle tracking status: Saved -> Drafted -> Submitted"
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
+                              tracked[opp.id] === "submitted"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : tracked[opp.id] === "drafted"
+                                  ? "bg-amber-500/20 text-amber-300"
+                                  : tracked[opp.id] === "saved"
+                                    ? "bg-purple-500/20 text-purple-300"
+                                    : "bg-slate-800/80 text-slate-300 hover:bg-slate-700"
+                            }`}
+                          >
+                            <Bookmark className="h-3 w-3" />
+                            {tracked[opp.id] || "Track"}
+                          </button>
                           <a
                             href={opp.url}
                             target="_blank"

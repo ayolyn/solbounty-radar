@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 export interface Opportunity {
   id: string;
   title: string;
-  kind: "bounty" | "grant";
+  kind: "bounty" | "grant" | "github";
   sponsor: string;
   rewardAmount: number;
   token: string;
@@ -11,6 +11,7 @@ export interface Opportunity {
   region: string;
   url: string;
   slug: string;
+  comments?: number;
 }
 
 export const revalidate = 300;
@@ -18,11 +19,11 @@ export const revalidate = 300;
 export async function GET() {
   try {
     const headers = {
-      "User-Agent": "SolBountyRadar/1.0",
+      "User-Agent": "SolBountyRadar/1.1",
       Accept: "application/json",
     };
 
-    const [listingsRes, grantsRes] = await Promise.allSettled([
+    const [listingsRes, grantsRes, githubRes] = await Promise.allSettled([
       fetch("https://earn.superteam.fun/api/listings/?take=40&status=open", {
         headers,
         next: { revalidate: 300 },
@@ -31,6 +32,18 @@ export async function GET() {
         headers,
         next: { revalidate: 300 },
       }),
+      fetch(
+        `https://api.github.com/search/issues?q=${encodeURIComponent(
+          'repo:Expensify/App is:open is:issue label:"Help Wanted" -label:Reviewing -label:"Awaiting Payment"'
+        )}&sort=created&order=desc&per_page=10`,
+        {
+          headers: {
+            ...headers,
+            Accept: "application/vnd.github.v3+json",
+          },
+          next: { revalidate: 300 },
+        }
+      ),
     ]);
 
     const opportunities: Opportunity[] = [];
@@ -75,6 +88,27 @@ export async function GET() {
           region: item.region || "GLOBAL",
           url: `https://earn.superteam.fun/grants/${item.slug}`,
           slug: item.slug,
+        });
+      }
+    }
+
+    if (githubRes.status === "fulfilled" && githubRes.value.ok) {
+      const rawGh = await githubRes.value.json();
+      for (const issue of rawGh.items || []) {
+        const priceMatch = String(issue.title || "").match(/\[\$(\d+)\]/);
+        const amount = priceMatch ? Number(priceMatch[1]) : 250;
+        opportunities.push({
+          id: `github-expensify-${issue.number}`,
+          title: issue.title || `Issue #${issue.number}`,
+          kind: "github",
+          sponsor: "Expensify/App",
+          rewardAmount: amount,
+          token: "USD",
+          deadline: null,
+          region: "GLOBAL",
+          url: issue.html_url,
+          slug: `expensify-${issue.number}`,
+          comments: Number(issue.comments ?? 0),
         });
       }
     }
